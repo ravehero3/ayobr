@@ -83,6 +83,27 @@ BEGIN
 END $$;
 
 -- Feature flags table (admin can toggle per plan)
+
+-- Checkout sessions (tracks Lemon Squeezy checkout creation)
+CREATE TABLE IF NOT EXISTS checkout_sessions (
+  id SERIAL PRIMARY KEY,
+  user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  checkout_id VARCHAR NOT NULL,
+  variant_id VARCHAR NOT NULL,
+  status VARCHAR NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- Subscription events (audit log for checkout and renewal outcomes)
+CREATE TABLE IF NOT EXISTS subscription_events (
+  id SERIAL PRIMARY KEY,
+  user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_type VARCHAR NOT NULL, -- e.g., 'checkout_created', 'renewal_success', 'renewal_failed'
+  details JSONB,
+  created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- Feature flags table (admin can toggle per plan)
 CREATE TABLE IF NOT EXISTS feature_flags (
   id SERIAL PRIMARY KEY,
   feature_key VARCHAR NOT NULL,

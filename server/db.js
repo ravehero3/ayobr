@@ -5,7 +5,7 @@ const pool = new Pool({
   ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes('localhost')
     ? false
     : { rejectUnauthorized: false },
-  max: 10,
+  max: 3, // reduced for free‑tier connection limits
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000,
 });

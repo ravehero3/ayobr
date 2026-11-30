@@ -1,4 +1,5 @@
 const { pool } = require('./db');
+const { queryWithRetry } = require('./dbHelpers');
 
 // Emails that are automatically promoted to admin on first login
 const PRE_APPROVED_ADMINS = [
@@ -14,14 +15,14 @@ async function upsertUser(userData) {
   // the existing row in-place rather than inserting a new one — which would
   // violate the users_email_key unique constraint.
   if (email) {
-    const clash = await pool.query(
+    const clash = await queryWithRetry(
       'SELECT id FROM users WHERE email = $1 AND id != $2',
       [email, id]
     );
     if (clash.rows.length > 0) {
       const existingId = clash.rows[0].id;
       console.log(`[auth] Merging auth providers for ${email}: ${id} → existing ${existingId}`);
-      const merged = await pool.query(
+      const merged = await queryWithRetry(
         `UPDATE users SET
            first_name = $1,
            last_name  = $2,
@@ -34,14 +35,14 @@ async function upsertUser(userData) {
       );
       const mergedUser = merged.rows[0];
       // Ensure credits exist (they should, but be safe)
-      await pool.query(
+      await queryWithRetry(
         `INSERT INTO credits (user_id, credits_remaining, credits_used_this_month)
          VALUES ($1, 5, 0) ON CONFLICT (user_id) DO NOTHING`,
         [existingId]
       );
       // Auto-promote if needed
       if (email && PRE_APPROVED_ADMINS.includes(email.toLowerCase()) && mergedUser.role !== 'admin') {
-        const promoted = await pool.query(
+        const promoted = await queryWithRetry(
           `UPDATE users SET role = 'admin', updated_at = NOW() WHERE id = $1 RETURNING *`,
           [existingId]
         );
@@ -55,7 +56,7 @@ async function upsertUser(userData) {
   }
 
   // ── Normal upsert by primary auth ID ─────────────────────────────────────
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `INSERT INTO users (id, email, first_name, last_name, profile_image_url, language, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, NOW())
      ON CONFLICT (id) DO UPDATE SET
@@ -71,7 +72,7 @@ async function upsertUser(userData) {
   const user = result.rows[0];
 
   // Ensure credits row exists for new users
-  await pool.query(
+  await queryWithRetry(
     `INSERT INTO credits (user_id, credits_remaining, credits_used_this_month)
      VALUES ($1, 5, 0)
      ON CONFLICT (user_id) DO NOTHING`,
@@ -82,7 +83,7 @@ async function upsertUser(userData) {
 
   // Auto-promote pre-approved admin emails
   if (email && PRE_APPROVED_ADMINS.includes(email.toLowerCase())) {
-    const promoted = await pool.query(
+    const promoted = await queryWithRetry(
       `UPDATE users SET role = 'admin', updated_at = NOW()
        WHERE id = $1 AND role != 'admin'
        RETURNING *`,
@@ -108,7 +109,7 @@ async function upsertUser(userData) {
 }
  
 async function updateUserProfile(userId, { first_name, last_name, producer_name, profile_image_url }) {
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `UPDATE users
      SET first_name = COALESCE($1, first_name),
          last_name = COALESCE($2, last_name),
@@ -123,12 +124,12 @@ async function updateUserProfile(userId, { first_name, last_name, producer_name,
 }
 
 async function getUserById(id) {
-  const result = await pool.query('SELECT * FROM users WHERE id = $1', [id]);
+  const result = await queryWithRetry('SELECT * FROM users WHERE id = $1', [id]);
   return result.rows[0] || null;
 }
 
 async function getAllUsers() {
-  const result = await pool.query(`
+  const result = await queryWithRetry(`
     SELECT u.*,
            COALESCE(c.credits_remaining, CASE WHEN u.role = 'pro' THEN 31 WHEN u.role = 'free' THEN 5 ELSE 0 END) AS credits_remaining,
            COALESCE(c.credits_used_this_month, 0) AS credits_used_this_month,
@@ -143,13 +144,13 @@ async function getAllUsers() {
 }
 
 async function getUserCredits(userId) {
-  const result = await pool.query(
+  const result = await queryWithRetry(
     'SELECT * FROM credits WHERE user_id = $1',
     [userId]
   );
   if (!result.rows[0]) {
     // Create credits row if missing
-    const insert = await pool.query(
+    const insert = await queryWithRetry(
       `INSERT INTO credits (user_id, credits_remaining, credits_used_this_month)
        VALUES ($1, 5, 0) RETURNING *`,
       [userId]
@@ -160,7 +161,7 @@ async function getUserCredits(userId) {
 }
 
 async function deductCredits(userId, count = 1) {
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `UPDATE credits
      SET credits_remaining = credits_remaining - $2,
          credits_used_this_month = credits_used_this_month + $2,
@@ -177,7 +178,7 @@ async function deductCredit(userId) {
 }
 
 async function setUserRole(userId, role) {
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `UPDATE users SET role = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
     [role, userId]
   );
@@ -185,7 +186,7 @@ async function setUserRole(userId, role) {
 }
 
 async function agreeToRights(userId) {
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `UPDATE users SET rights_agreed = TRUE, rights_agreed_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING *`,
     [userId]
   );
@@ -193,12 +194,12 @@ async function agreeToRights(userId) {
 }
 
 async function getFeatureFlags() {
-  const result = await pool.query('SELECT * FROM feature_flags ORDER BY feature_key, plan');
+  const result = await queryWithRetry('SELECT * FROM feature_flags ORDER BY feature_key, plan');
   return result.rows;
 }
 
 async function updateFeatureFlag(featureKey, plan, enabled) {
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `UPDATE feature_flags SET enabled = $1, updated_at = NOW()
      WHERE feature_key = $2 AND plan = $3 RETURNING *`,
     [enabled, featureKey, plan]
@@ -207,7 +208,7 @@ async function updateFeatureFlag(featureKey, plan, enabled) {
 }
 
 async function getSubscription(userId) {
-  const result = await pool.query('SELECT * FROM subscriptions WHERE user_id = $1', [userId]);
+  const result = await queryWithRetry('SELECT * FROM subscriptions WHERE user_id = $1', [userId]);
   return result.rows[0] || null;
 }
 
@@ -216,7 +217,7 @@ async function upsertSubscription(data) {
     userId, providerCustomerId, providerSubscriptionId, status, currentPeriodEnd,
     recurrencePaymentId, plan, isAnnual
   } = data;
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `INSERT INTO subscriptions
        (user_id, provider_customer_id, provider_subscription_id, status, current_period_end,
         recurrence_payment_id, plan, is_annual, updated_at)
@@ -242,7 +243,7 @@ async function upsertSubscription(data) {
  * and have a recurrence_payment_id (i.e. are GoPay recurring subscriptions).
  */
 async function getExpiredActiveSubscriptions() {
-  const result = await pool.query(`
+  const result = await queryWithRetry(`
     SELECT s.*, u.email, u.first_name, u.role
     FROM subscriptions s
     JOIN users u ON u.id = s.user_id
@@ -259,7 +260,7 @@ async function getExpiredActiveSubscriptions() {
  */
 async function renewSubscription(userId, newPaymentId, durationDays, plan) {
   const newPeriodEnd = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000);
-  await pool.query(
+  await queryWithRetry(
     `UPDATE subscriptions
      SET status = 'active',
          provider_subscription_id = $2,
@@ -279,11 +280,11 @@ async function renewSubscription(userId, newPaymentId, durationDays, plan) {
  * Called when a recurring charge fails — downgrade user to free.
  */
 async function downgradeExpiredSubscription(userId) {
-  await pool.query(
+  await queryWithRetry(
     `UPDATE subscriptions SET status = 'past_due', updated_at = NOW() WHERE user_id = $1`,
     [userId]
   );
-  await pool.query(
+  await queryWithRetry(
     `UPDATE users SET role = 'free', updated_at = NOW() WHERE id = $1`,
     [userId]
   );
@@ -293,7 +294,7 @@ async function downgradeExpiredSubscription(userId) {
 
 async function resetMonthlyCredits() {
   // Free users → 5 credits
-  const freeResult = await pool.query(
+  const freeResult = await queryWithRetry(
     `UPDATE credits
      SET credits_remaining = 5,
          credits_used_this_month = 0,
@@ -302,7 +303,7 @@ async function resetMonthlyCredits() {
      WHERE user_id IN (SELECT id FROM users WHERE role = 'free')`
   );
   // PRO users → 31 credits
-  const proResult = await pool.query(
+  const proResult = await queryWithRetry(
     `UPDATE credits
      SET credits_remaining = 31,
          credits_used_this_month = 0,
@@ -317,7 +318,7 @@ async function resetUserMonthlyCredits(userId) {
   const user = await getUserById(userId);
   if (!user) throw new Error('User not found');
   const defaultCredits = user.role === 'pro' ? 31 : 5;
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `INSERT INTO credits (user_id, credits_remaining, credits_used_this_month, last_reset_at, updated_at)
      VALUES ($1, $2, 0, NOW(), NOW())
      ON CONFLICT (user_id) DO UPDATE SET
@@ -335,7 +336,7 @@ async function setUserCredits(userId, creditsRemaining, creditsUsed = null) {
   const user = await getUserById(userId);
   if (!user) throw new Error('User not found');
   const remaining = Math.max(0, parseInt(creditsRemaining, 10) || 0);
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `INSERT INTO credits (user_id, credits_remaining, credits_used_this_month, last_reset_at, updated_at)
      VALUES ($1, $2, COALESCE($3, 0), NOW(), NOW())
      ON CONFLICT (user_id) DO UPDATE SET
@@ -352,7 +353,7 @@ async function setUserCredits(userId, creditsRemaining, creditsUsed = null) {
 async function setCreditsForRole(userId, role) {
   const limit = role === 'pro' ? 31 : role === 'free' ? 5 : null;
   if (limit === null) return; // unlimited/admin don't use credits
-  await pool.query(
+  await queryWithRetry(
     `INSERT INTO credits (user_id, credits_remaining, credits_used_this_month)
      VALUES ($1, $2, 0)
      ON CONFLICT (user_id) DO UPDATE SET
@@ -373,14 +374,14 @@ function generateCode() {
 }
 
 async function ensureReferralCode(userId) {
-  const existing = await pool.query('SELECT referral_code FROM users WHERE id = $1', [userId]);
+  const existing = await queryWithRetry('SELECT referral_code FROM users WHERE id = $1', [userId]);
   if (existing.rows[0]?.referral_code) return existing.rows[0].referral_code;
 
   let code, attempts = 0;
   while (attempts < 10) {
     code = generateCode();
     try {
-      const r = await pool.query(
+      const r = await queryWithRetry(
         'UPDATE users SET referral_code = $1 WHERE id = $2 AND referral_code IS NULL RETURNING referral_code',
         [code, userId]
       );
@@ -390,56 +391,56 @@ async function ensureReferralCode(userId) {
     }
     attempts++;
   }
-  const final = await pool.query('SELECT referral_code FROM users WHERE id = $1', [userId]);
+  const final = await queryWithRetry('SELECT referral_code FROM users WHERE id = $1', [userId]);
   return final.rows[0]?.referral_code;
 }
 
 async function applyReferralCode(newUserId, code) {
   const normalizedCode = code.trim().toUpperCase();
 
-  const alreadyReferred = await pool.query(
+  const alreadyReferred = await queryWithRetry(
     'SELECT referred_by FROM users WHERE id = $1', [newUserId]
   );
   if (alreadyReferred.rows[0]?.referred_by) {
     return { success: false, reason: 'already_referred' };
   }
 
-  const referrer = await pool.query(
+  const referrer = await queryWithRetry(
     'SELECT id FROM users WHERE referral_code = $1', [normalizedCode]
   );
   if (!referrer.rows[0]) return { success: false, reason: 'invalid_code' };
   const referrerId = referrer.rows[0].id;
   if (referrerId === newUserId) return { success: false, reason: 'self_referral' };
 
-  await pool.query('BEGIN');
+  await queryWithRetry('BEGIN');
   try {
-    await pool.query(
+    await queryWithRetry(
       'UPDATE users SET referred_by = $1 WHERE id = $2',
       [normalizedCode, newUserId]
     );
-    await pool.query(
+    await queryWithRetry(
       `INSERT INTO referral_uses (referrer_user_id, new_user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [referrerId, newUserId]
     );
-    await pool.query(
+    await queryWithRetry(
       `UPDATE credits SET credits_remaining = credits_remaining + 1, updated_at = NOW() WHERE user_id = $1`,
       [newUserId]
     );
-    await pool.query(
+    await queryWithRetry(
       `UPDATE credits SET credits_remaining = credits_remaining + 1, updated_at = NOW() WHERE user_id = $1`,
       [referrerId]
     );
-    await pool.query('COMMIT');
+    await queryWithRetry('COMMIT');
     return { success: true, referrerId };
   } catch (e) {
-    await pool.query('ROLLBACK');
+    await queryWithRetry('ROLLBACK');
     throw e;
   }
 }
 
 async function getReferralStats(userId) {
   const code = await ensureReferralCode(userId);
-  const uses = await pool.query(
+  const uses = await queryWithRetry(
     'SELECT COUNT(*) as count FROM referral_uses WHERE referrer_user_id = $1',
     [userId]
   );
@@ -451,12 +452,12 @@ async function getEmailsForSegment(segment) {
   if (segment === 'free')      where += " AND u.role = 'free'";
   else if (segment === 'pro')  where += " AND u.role = 'pro'";
   else if (segment === 'unlimited') where += " AND u.role IN ('unlimited','admin')";
-  const result = await pool.query(`SELECT id, email, first_name, last_name, role FROM users u WHERE ${where} ORDER BY created_at DESC`);
+  const result = await queryWithRetry(`SELECT id, email, first_name, last_name, role FROM users u WHERE ${where} ORDER BY created_at DESC`);
   return result.rows;
 }
 
 async function getEmailOptIns() {
-  const result = await pool.query(`
+  const result = await queryWithRetry(`
     SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.email_opt_in, u.created_at
     FROM users u
     WHERE u.email IS NOT NULL AND u.email != '' AND u.email_opt_in = TRUE
@@ -466,7 +467,7 @@ async function getEmailOptIns() {
 }
 
 async function setEmailOptIn(userId, optIn) {
-  const result = await pool.query(
+  const result = await queryWithRetry(
     `UPDATE users SET email_opt_in = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
     [optIn, userId]
   );
@@ -475,7 +476,7 @@ async function setEmailOptIn(userId, optIn) {
 
 async function getAdminStats() {
   const [totals, daily] = await Promise.all([
-    pool.query(`
+    queryWithRetry(`
       SELECT
         COUNT(*) FILTER (WHERE TRUE) AS total_users,
         COUNT(*) FILTER (WHERE role = 'free') AS free_users,
@@ -483,7 +484,7 @@ async function getAdminStats() {
         COUNT(*) FILTER (WHERE email_opt_in = TRUE AND email IS NOT NULL AND email != '') AS email_optins
       FROM users
     `),
-    pool.query(`
+    queryWithRetry(`
       SELECT
         DATE_TRUNC('day', created_at)::date AS day,
         COUNT(*) AS count
@@ -501,7 +502,7 @@ async function getAdminStats() {
 
 async function logEmailSent(userId, email, template, subject, success = true) {
   try {
-    await pool.query(
+    await queryWithRetry(
       `INSERT INTO email_logs (user_id, email, template, subject, success) VALUES ($1, $2, $3, $4, $5)`,
       [userId || null, email, template, subject, success]
     );

@@ -17,7 +17,20 @@ const {
   downgradeExpiredSubscription,
 } = require('../storage');
 
-const GOPAY_GOID = process.env.GOPAY_GOID || '8229864229';
+// Helper for logging subscription events
+const { queryWithRetry } = require('../dbHelpers');
+
+async function logEvent(userId, type, details) {
+  try {
+    await queryWithRetry(
+      `INSERT INTO subscription_events (user_id, event_type, details) VALUES ($1, $2, $3)`,
+      [userId, type, JSON.stringify(details)]
+    );
+  } catch (e) {
+    console.error('Failed to log subscription event:', e.message);
+  }
+}
+ = process.env.GOPAY_GOID || '8229864229';
 const GOPAY_CLIENT_ID = process.env.GOPAY_CLIENT_ID || '1482939626';
 const GOPAY_CLIENT_SECRET = process.env.GOPAY_CLIENT_SECRET || 'rW7hHn92';
 const GOPAY_IS_PRODUCTION = process.env.GOPAY_IS_PRODUCTION === 'true';
@@ -152,6 +165,7 @@ async function runGopayRenewal() {
       if (newPayment.state === 'PAID') {
         const durationDays = isAnnual ? 365 : 30;
         await renewSubscription(userId, String(newPayment.id), durationDays, plan);
+        await logEvent(userId, 'renewal_success', { paymentId: newPayment.id, plan, isAnnual: isAnnual, amountHellers });
         console.log(`[gopay-renewal] ✓ Renewed subscription for ${userLabel} (new payment: ${newPayment.id})`);
       } else {
         console.warn(`[gopay-renewal] ✗ Charge returned state "${newPayment.state}" for ${userLabel}. Downgrading.`);

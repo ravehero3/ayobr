@@ -158,7 +158,10 @@ router.get('/validate-config', isAdmin, async (req, res) => {
 });
 
 // Create checkout endpoint
-router.post('/create-checkout', isAuthenticated, async (req, res) => {
+// Import helper for DB queries
+const { queryWithRetry } = require('../dbHelpers');
+
+router.post('/create-checkout', isAuthenticated, async (req, res) =>, isAuthenticated, async (req, res) => {
   const apiKey = getApiKey();
   const storeId = getStoreId();
   if (!apiKey || !storeId) {
@@ -269,7 +272,22 @@ router.post('/create-checkout', isAuthenticated, async (req, res) => {
     const result = await response.json();
     const checkoutUrl = result?.data?.attributes?.url || null;
 
-    res.json({ url: checkoutUrl });
+    // After sending checkout URL back to client, record the session
+      // Record checkout session for auditing / reconciliation
+      try {
+        const checkoutId = result?.data?.id || result?.data?.attributes?.checkout_id || null;
+        if (checkoutId) {
+          await queryWithRetry(
+            `INSERT INTO checkout_sessions (user_id, checkout_id, variant_id, status) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (checkout_id) DO UPDATE SET status = EXCLUDED.status`,
+            [userId, checkoutId, variantId, 'created']
+          );
+        }
+      } catch (e) {
+        console.error('Failed to log checkout session:', e.message);
+      }
+      
+      res.json({ url: checkoutUrl });
   } catch (err) {
     console.error('Create Lemon Squeezy checkout error:', err);
     res.status(500).json({ message: 'Failed to create checkout' });
