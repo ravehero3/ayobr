@@ -30,7 +30,7 @@ async function logEvent(userId, type, details) {
     console.error('Failed to log subscription event:', e.message);
   }
 }
- = process.env.GOPAY_GOID || '8229864229';
+const GOPAY_GOID = process.env.GOPAY_GOID || '8229864229';
 const GOPAY_CLIENT_ID = process.env.GOPAY_CLIENT_ID || '1482939626';
 const GOPAY_CLIENT_SECRET = process.env.GOPAY_CLIENT_SECRET || 'rW7hHn92';
 const GOPAY_IS_PRODUCTION = process.env.GOPAY_IS_PRODUCTION === 'true';

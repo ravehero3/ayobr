@@ -161,7 +161,7 @@ router.get('/validate-config', isAdmin, async (req, res) => {
 // Import helper for DB queries
 const { queryWithRetry } = require('../dbHelpers');
 
-router.post('/create-checkout', isAuthenticated, async (req, res) =>, isAuthenticated, async (req, res) => {
+router.post('/create-checkout', isAuthenticated, async (req, res) => {
   const apiKey = getApiKey();
   const storeId = getStoreId();
   if (!apiKey || !storeId) {
